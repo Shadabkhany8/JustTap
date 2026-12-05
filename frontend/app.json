@@ -1,28 +1,35 @@
 {
   "expo": {
-    "name": "Blackhole Splitter",
-    "slug": "blackhole-splitter",
+    "name": "JustTap",
+    "slug": "justtap",
+    "owner": "shadabkhanxx",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#050508",
     "ios": {
-      "bundleIdentifier": "com.blackhole.splitter",
+      "bundleIdentifier": "com.shadabkhanxx.justtap",
       "supportsTablet": true,
       "infoPlist": {
-        "NSPhotoLibraryAddUsageDescription": "Save split video clips to your photo library."
+        "NSPhotoLibraryAddUsageDescription": "Save downloaded videos to your photo library."
       }
     },
     "android": {
-      "package": "com.blackhole.splitter",
+      "package": "com.shadabkhanxx.justtap",
       "adaptiveIcon": {
         "backgroundColor": "#050508",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_VIDEO"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -31,7 +38,21 @@
     "plugins": [
       "expo-video",
       "expo-asset",
-      "expo-font"
-    ]
+      "expo-font",
+      [
+        "expo-media-library",
+        {
+          "granularPermissions": [
+            "video"
+          ],
+          "savePhotosPermission": "Save downloaded videos to your gallery."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "f491b147-bc34-4e8f-8cb2-2cecb52c5290"
+      }
+    }
   }
 }

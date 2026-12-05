@@ -160,10 +160,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </Pressable>
       </View>
 
-      {/* Top centered BLACK HOLE / SPLITTER branding */}
+      {/* Top centered JustTap branding */}
       <View style={styles.titleBlock}>
-        <Text style={styles.titleMain}>B L A C K  H O L E</Text>
-        <Text style={styles.titleSub}>S P L I T T E R</Text>
+        <Text style={styles.titleMain}>JustTap</Text>
       </View>
 
       {/* Centerpiece Black Hole Sphere + Progress Bar */}
@@ -270,20 +269,14 @@ const styles = StyleSheet.create({
   },
   titleBlock: {
     alignItems: 'center',
-    gap: 6,
-    marginTop: 4,
+    justifyContent: 'center',
+    marginTop: 6,
   },
   titleMain: {
-    color: '#D4D4D8',
-    fontSize: 19,
-    fontWeight: '300',
-    letterSpacing: 3.8,
-  },
-  titleSub: {
-    color: Colors.textMuted,
-    fontSize: 10,
-    fontWeight: '500',
-    letterSpacing: 3.4,
+    color: '#E4E4E7',
+    fontSize: 22,
+    fontWeight: '400',
+    letterSpacing: 2.2,
   },
   orbSection: {
     alignItems: 'center',
