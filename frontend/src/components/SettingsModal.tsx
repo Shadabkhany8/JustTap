@@ -122,7 +122,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <ScrollView contentContainerStyle={styles.body}>
             <Text style={styles.label}>Spring Boot Backend URL</Text>
             <Text style={styles.hint}>
-              Use http://localhost:8080 on Web, http://10.0.2.2:8080 on Android Emulator, or your PC's LAN IP (e.g. http://192.168.1.50:8080) on a physical phone.
+              Default live cloud backend: https://justtap-production.up.railway.app (or enter your local http://LAN_IP:8080 for local dev).
             </Text>
 
             <TextInput
@@ -131,7 +131,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChangeText={setUrlInput}
               autoCapitalize="none"
               autoCorrect={false}
-              placeholder="http://localhost:8080"
+              placeholder="https://justtap-production.up.railway.app"
               placeholderTextColor={Colors.textMuted}
             />
 

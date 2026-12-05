@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
-import { NativeModules, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import {
   CreateJobRequest,
   HealthStatusResponse,
@@ -11,52 +10,14 @@ import {
 } from '../types/media';
 
 const STORAGE_KEY = 'blackhole_backend_url';
-
-function extractHost(candidate: string | null | undefined): string | null {
-  if (!candidate) return null;
-  const cleaned = candidate.replace(/^[a-zA-Z]+:\/\//, '');
-  const host = cleaned.split(/[/:]/)[0]?.trim();
-  if (!host || host === 'localhost' || host === '127.0.0.1') {
-    return null;
-  }
-  return host;
-}
-
-function detectLanHostFromBundle(): string | null {
-  try {
-    const candidates: (string | null | undefined)[] = [
-      Constants.expoConfig?.hostUri,
-      (Constants as any).expoGoConfig?.debuggerHost,
-      (Constants as any).manifest2?.extra?.expoGo?.debuggerHost,
-      (Constants as any).manifest2?.extra?.expoClient?.hostUri,
-      Constants.linkingUri,
-      NativeModules?.SourceCode?.scriptURL,
-    ];
-    for (const c of candidates) {
-      const host = extractHost(c);
-      if (host) return host;
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
+export const PRODUCTION_BACKEND_URL = 'https://justtap-production.up.railway.app';
 
 export function getDefaultBackendUrl(): string {
-  if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && window.location?.hostname) {
-      return `http://${window.location.hostname}:8080`;
-    }
-    return 'http://localhost:8080';
+  const envUrl = process.env.EXPO_PUBLIC_BACKEND_URL?.trim().replace(/\/+$/, '');
+  if (envUrl) {
+    return envUrl;
   }
-  const lanHost = detectLanHostFromBundle();
-  if (lanHost) {
-    return `http://${lanHost}:8080`;
-  }
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:8080';
-  }
-  return 'http://localhost:8080';
+  return PRODUCTION_BACKEND_URL;
 }
 
 export async function loadSavedBackendUrl(): Promise<string> {

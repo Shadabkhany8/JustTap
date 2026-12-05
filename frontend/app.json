@@ -8,12 +8,14 @@
     "userInterfaceStyle": "dark",
     "backgroundColor": "#050508",
     "ios": {
+      "bundleIdentifier": "com.blackhole.splitter",
       "supportsTablet": true,
       "infoPlist": {
         "NSPhotoLibraryAddUsageDescription": "Save split video clips to your photo library."
       }
     },
     "android": {
+      "package": "com.blackhole.splitter",
       "adaptiveIcon": {
         "backgroundColor": "#050508",
         "foregroundImage": "./assets/android-icon-foreground.png",
