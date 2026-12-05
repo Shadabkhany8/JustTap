@@ -137,5 +137,8 @@ class YtDlpServiceTest {
         assertNotNull(snap);
         assertEquals("https://cf-st.sc-cdn.net/d/video.mp4", snap.videoUrl());
         assertEquals("Snap Highlight", snap.title());
+
+        assertTrue(service.isYouTubeUrl("https://youtube.com/shorts/abc"));
+        assertFalse(service.isYouTubeUrl("https://www.instagram.com/reel/abc"));
     }
 }

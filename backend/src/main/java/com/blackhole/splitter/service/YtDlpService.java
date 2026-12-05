@@ -138,25 +138,25 @@ public class YtDlpService {
         String url = resolveShortlinkIfNeeded(extractCleanHttpUrl(rawUrl));
         ToolLocatorService.ToolResolution ytdlp = requireYtDlp();
 
-        List<String> cmd = new ArrayList<>();
-        cmd.add(ytdlp.command());
-        cmd.addAll(runtimeSettings.getYtDlpAuthArgs());
-        if (!isYouTubeUrl(url)) {
-            cmd.add("--user-agent");
-            cmd.add(CHROME_UA);
-        }
-        cmd.add("--dump-single-json");
-        cmd.add("--no-playlist");
-        cmd.add("--no-warnings");
-        cmd.add("--skip-download");
-        cmd.add(url);
-
+        List<String> cmd = buildInspectCommand(ytdlp.command(), url, null);
         ProcessResult result = runAndCapture(cmd, 60);
         if (result.exitCode() == 0) {
             String jsonPayload = extractJsonLine(result.output());
             if (jsonPayload != null) {
                 return parseInspectJson(url, jsonPayload);
             }
+        }
+
+        if (isYouTubeUrl(url) && isYouTubeBotBlock(result.output())) {
+            List<String> fallbackCmd = buildInspectCommand(ytdlp.command(), url, "tv,android_vr,mweb");
+            ProcessResult fallbackResult = runAndCapture(fallbackCmd, 60);
+            if (fallbackResult.exitCode() == 0) {
+                String jsonPayload = extractJsonLine(fallbackResult.output());
+                if (jsonPayload != null) {
+                    return parseInspectJson(url, jsonPayload);
+                }
+            }
+            result = fallbackResult;
         }
 
         // Social platform fallback inspection when yt-dlp fails on cloud IP / shortlinks
@@ -175,6 +175,28 @@ public class YtDlpService {
         }
 
         throw new IllegalStateException("Failed to inspect URL: " + summarizeError(result.output(), url));
+    }
+
+    private List<String> buildInspectCommand(String ytdlpCommand, String url, String ytPlayerClients) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ytdlpCommand);
+        cmd.addAll(runtimeSettings.getYtDlpAuthArgs());
+        if (!isYouTubeUrl(url)) {
+            cmd.add("--user-agent");
+            cmd.add(CHROME_UA);
+        } else {
+            appendLinuxNodeRuntimeIfNeeded(cmd);
+            if (ytPlayerClients != null && !ytPlayerClients.isBlank()) {
+                cmd.add("--extractor-args");
+                cmd.add("youtube:player_client=" + ytPlayerClients);
+            }
+        }
+        cmd.add("--dump-single-json");
+        cmd.add("--no-playlist");
+        cmd.add("--no-warnings");
+        cmd.add("--skip-download");
+        cmd.add(url);
+        return cmd;
     }
 
     public VideoInspectResponse parseInspectJson(String url, String jsonPayload) {
@@ -207,12 +229,74 @@ public class YtDlpService {
         String normalizedQuality = quality == null ? "BEST" : quality.trim().toUpperCase(Locale.ROOT);
         boolean audioOnly = "AUDIO_MP3".equals(normalizedQuality);
 
+        List<String> cmd = buildDownloadCommand(ytdlp.command(), url, normalizedQuality, audioOnly, outputDir, null);
+        AttemptResult attempt = executeYtDlpDownloadAttempt(cmd, outputDir, audioOnly, progressCallback, stageCallback);
+        if (attempt.outcome() != null) {
+            return attempt.outcome();
+        }
+
+        if (isYouTubeUrl(url) && isYouTubeBotBlock(attempt.logs())) {
+            stageCallback.accept("Retrying with alternate YouTube player client...");
+            List<String> retryCmd = buildDownloadCommand(
+                    ytdlp.command(), url, normalizedQuality, audioOnly, outputDir, "tv,android_vr,mweb"
+            );
+            AttemptResult retry = executeYtDlpDownloadAttempt(retryCmd, outputDir, audioOnly, progressCallback, stageCallback);
+            if (retry.outcome() != null) {
+                return retry.outcome();
+            }
+            attempt = retry;
+        }
+
+        // Social platform direct CDN fallback when yt-dlp is blocked on cloud IPs / shortlinks
+        if (!audioOnly) {
+            ResolvedFallbackMedia fallback = trySocialFallback(url);
+            if (fallback != null && fallback.videoUrl() != null) {
+                stageCallback.accept("Downloading via direct " + fallback.extractor() + " stream...");
+                Path mediaFile = downloadDirectFile(fallback.videoUrl(), outputDir.resolve("source.mp4"), progressCallback);
+                Path thumbFile = null;
+                if (fallback.thumbnailUrl() != null && !fallback.thumbnailUrl().isBlank()) {
+                    try {
+                        thumbFile = downloadDirectFile(fallback.thumbnailUrl(), outputDir.resolve("thumbnail.jpg"), p -> {});
+                    } catch (Exception ignored) {
+                        // Thumbnail is optional
+                    }
+                }
+                return new DownloadOutcome(
+                        mediaFile,
+                        thumbFile,
+                        nonBlank(fallback.title(), fallback.extractor() + " Video"),
+                        nonBlank(fallback.uploader(), fallback.extractor()),
+                        fallback.extractor()
+                );
+            }
+        }
+
+        throw new IllegalStateException("Download failed: " + summarizeError(attempt.logs(), url));
+    }
+
+    private record AttemptResult(DownloadOutcome outcome, String logs) {
+    }
+
+    private List<String> buildDownloadCommand(
+            String ytdlpCommand,
+            String url,
+            String normalizedQuality,
+            boolean audioOnly,
+            Path outputDir,
+            String ytPlayerClients
+    ) {
         List<String> cmd = new ArrayList<>();
-        cmd.add(ytdlp.command());
+        cmd.add(ytdlpCommand);
         cmd.addAll(runtimeSettings.getYtDlpAuthArgs());
         if (!isYouTubeUrl(url)) {
             cmd.add("--user-agent");
             cmd.add(CHROME_UA);
+        } else {
+            appendLinuxNodeRuntimeIfNeeded(cmd);
+            if (ytPlayerClients != null && !ytPlayerClients.isBlank()) {
+                cmd.add("--extractor-args");
+                cmd.add("youtube:player_client=" + ytPlayerClients);
+            }
         }
         cmd.add("--newline");
         cmd.add("--progress");
@@ -254,7 +338,16 @@ public class YtDlpService {
         cmd.add("-o");
         cmd.add(outputDir.resolve("source.%(ext)s").toString());
         cmd.add(url);
+        return cmd;
+    }
 
+    private AttemptResult executeYtDlpDownloadAttempt(
+            List<String> cmd,
+            Path outputDir,
+            boolean audioOnly,
+            Consumer<DownloadProgress> progressCallback,
+            Consumer<String> stageCallback
+    ) throws IOException {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.environment().put("PYTHONIOENCODING", "utf-8");
         pb.redirectErrorStream(true);
@@ -309,35 +402,29 @@ public class YtDlpService {
             if (mediaFile != null) {
                 Path thumbFile = findDownloadedThumbnail(outputDir);
                 InfoMeta meta = readInfoJsonMeta(outputDir);
-                return new DownloadOutcome(mediaFile, thumbFile, meta.title(), meta.uploader(), meta.extractor());
-            }
-        }
-
-        // Social platform direct CDN fallback when yt-dlp is blocked on cloud IPs / shortlinks
-        if (!audioOnly) {
-            ResolvedFallbackMedia fallback = trySocialFallback(url);
-            if (fallback != null && fallback.videoUrl() != null) {
-                stageCallback.accept("Downloading via direct " + fallback.extractor() + " stream...");
-                Path mediaFile = downloadDirectFile(fallback.videoUrl(), outputDir.resolve("source.mp4"), progressCallback);
-                Path thumbFile = null;
-                if (fallback.thumbnailUrl() != null && !fallback.thumbnailUrl().isBlank()) {
-                    try {
-                        thumbFile = downloadDirectFile(fallback.thumbnailUrl(), outputDir.resolve("thumbnail.jpg"), p -> {});
-                    } catch (Exception ignored) {
-                        // Thumbnail is optional
-                    }
-                }
-                return new DownloadOutcome(
-                        mediaFile,
-                        thumbFile,
-                        nonBlank(fallback.title(), fallback.extractor() + " Video"),
-                        nonBlank(fallback.uploader(), fallback.extractor()),
-                        fallback.extractor()
+                return new AttemptResult(
+                        new DownloadOutcome(mediaFile, thumbFile, meta.title(), meta.uploader(), meta.extractor()),
+                        tailLogs.toString()
                 );
             }
         }
+        return new AttemptResult(null, tailLogs.toString());
+    }
 
-        throw new IllegalStateException("Download failed: " + summarizeError(tailLogs.toString(), url));
+    private void appendLinuxNodeRuntimeIfNeeded(List<String> cmd) {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (!os.contains("win")) {
+            cmd.add("--js-runtimes");
+            cmd.add("node");
+        }
+    }
+
+    private boolean isYouTubeBotBlock(String output) {
+        if (output == null) return false;
+        String lower = output.toLowerCase(Locale.ROOT);
+        return lower.contains("sign in to confirm")
+                || lower.contains("not a bot")
+                || lower.contains("--cookies");
     }
 
     public String resolveFormatSort(String quality) {
