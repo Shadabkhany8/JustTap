@@ -26,15 +26,29 @@ export function formatBytes(bytes: number | null | undefined, decimals = 1): str
   return `${val.toFixed(idx === 0 ? 0 : decimals)} ${units[idx]}`;
 }
 
-export function isValidVideoUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
+export function extractVideoUrl(raw: string): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  const candidate = match ? match[0] : trimmed;
   try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return candidate;
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isValidVideoUrl(raw: string): boolean {
+  return extractVideoUrl(raw) !== null;
+}
+
+export function isYouTubeUrl(raw: string): boolean {
+  const lower = (raw || '').toLowerCase();
+  return lower.includes('youtube.com') || lower.includes('youtu.be');
 }
 
 export function getPlatformMeta(source: string | null | undefined): {
@@ -47,6 +61,9 @@ export function getPlatformMeta(source: string | null | undefined): {
   }
   if (lower.includes('instagram')) {
     return { label: 'Instagram', color: '#EC4899' };
+  }
+  if (lower.includes('snapchat')) {
+    return { label: 'Snapchat', color: '#FACC15' };
   }
   if (lower.includes('tiktok')) {
     return { label: 'TikTok', color: '#06B6D4' };

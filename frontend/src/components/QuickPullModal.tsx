@@ -16,10 +16,10 @@ import { Colors, Radii, Spacing } from '../theme';
 import { VideoInspectResponse } from '../types/media';
 import { inspectVideoUrl } from '../services/api';
 import {
+  extractVideoUrl,
   formatBytes,
   formatDuration,
   getPlatformMeta,
-  isValidVideoUrl,
 } from '../utils/format';
 
 interface QuickPullModalProps {
@@ -67,11 +67,12 @@ export const QuickPullModal: React.FC<QuickPullModalProps> = ({
   };
 
   const handleInspect = async () => {
-    const clean = urlInput.trim();
-    if (!isValidVideoUrl(clean)) {
-      setErrorMsg('Enter a valid YouTube or video URL.');
+    const clean = extractVideoUrl(urlInput);
+    if (!clean) {
+      setErrorMsg('Enter a valid YouTube, Instagram, or Snapchat URL.');
       return;
     }
+    setUrlInput(clean);
     setErrorMsg(null);
     setInspecting(true);
     try {
@@ -88,9 +89,9 @@ export const QuickPullModal: React.FC<QuickPullModalProps> = ({
   };
 
   const handleDownload = async () => {
-    const clean = urlInput.trim();
-    if (!isValidVideoUrl(clean)) {
-      setErrorMsg('Enter a valid YouTube or video URL.');
+    const clean = extractVideoUrl(urlInput);
+    if (!clean) {
+      setErrorMsg('Enter a valid YouTube, Instagram, or Snapchat URL.');
       return;
     }
     setErrorMsg(null);
@@ -132,7 +133,7 @@ export const QuickPullModal: React.FC<QuickPullModalProps> = ({
               <Ionicons name="logo-youtube" size={17} color={Colors.gold} />
               <TextInput
                 style={styles.input}
-                placeholder="Paste YouTube video link..."
+                placeholder="Paste YouTube, Instagram, or Snapchat link..."
                 placeholderTextColor={Colors.textMuted}
                 value={urlInput}
                 onChangeText={(txt) => {

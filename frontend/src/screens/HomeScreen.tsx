@@ -14,7 +14,7 @@ import {
   VideoInspectResponse,
 } from '../types/media';
 import { createUrlJob, inspectVideoUrl } from '../services/api';
-import { formatBytes, isValidVideoUrl } from '../utils/format';
+import { extractVideoUrl, formatBytes, isYouTubeUrl } from '../utils/format';
 import { BlackholeOrb } from '../components/BlackholeOrb';
 import { VideosHexDotsIcon } from '../components/BlackholeIcons';
 import { QuickPullModal } from '../components/QuickPullModal';
@@ -76,14 +76,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     if (hasActiveDownload || isJobBusy) {
       return;
     }
-    setPendingUrl(url);
+    const cleanUrl = extractVideoUrl(url) || url.trim();
+    if (!isYouTubeUrl(cleanUrl)) {
+      try {
+        await startUrlDownload(cleanUrl, 'BEST');
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Failed to start download.');
+      }
+      return;
+    }
+    setPendingUrl(cleanUrl);
     setInspected(null);
     setInspectError(null);
     setInspecting(true);
     setQualitySheetOpen(true);
 
     try {
-      const info = await inspectVideoUrl(backendUrl, url);
+      const info = await inspectVideoUrl(backendUrl, cleanUrl);
       setInspected(info);
     } catch (err: any) {
       setInspectError(err?.message || 'Could not inspect qualities. You can still choose a preset.');
@@ -112,9 +121,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     try {
       const clip = await Clipboard.getStringAsync();
-      const trimmed = clip?.trim() || '';
-      if (isValidVideoUrl(trimmed)) {
-        await openQualityFlowForUrl(trimmed);
+      const extracted = extractVideoUrl(clip || '');
+      if (extracted) {
+        await openQualityFlowForUrl(extracted);
         return;
       }
     } catch {

@@ -45,7 +45,7 @@ public class JobOrchestratorService {
         if (jobStorageService.countActiveJobs() > 0) {
             throw new IllegalStateException("Only one video can download at a time. Please wait for the current download to finish.");
         }
-        ytDlpService.validateHttpUrl(request.url());
+        String cleanUrl = ytDlpService.extractCleanHttpUrl(request.url());
 
         SplitPreset preset = request.preset() != null ? request.preset() : SplitPreset.WHATSAPP_30S;
         int splitSeconds = preset.resolveSegmentSeconds(request.customSplitSeconds());
@@ -53,7 +53,7 @@ public class JobOrchestratorService {
         MediaJob job = new MediaJob();
         job.setJobId(generateJobId());
         job.setSourceType("URL");
-        job.setOriginalUrl(request.url().trim());
+        job.setOriginalUrl(cleanUrl);
         job.setTitle("Pulling from Blackhole...");
         job.setQuality(request.quality() != null && !request.quality().isBlank() ? request.quality().toUpperCase() : "BEST");
         job.setPreset(preset);
@@ -161,19 +161,7 @@ public class JobOrchestratorService {
 
     private void runUrlPipeline(MediaJob job) {
         try {
-            updateJob(job, JobStatus.FETCHING_INFO, 5, "Inspecting video metadata with yt-dlp...");
-            try {
-                VideoInspectResponse info = ytDlpService.inspect(job.getOriginalUrl());
-                job.setTitle(info.title());
-                job.setUploader(info.uploader());
-                job.setExtractor(info.extractor());
-                jobStorageService.save(job);
-            } catch (Exception inspectEx) {
-                // Continue directly to download if quick metadata inspection fails on some extractors
-                job.setTitle("Downloaded Video");
-            }
-
-            updateJob(job, JobStatus.DOWNLOADING, 10, "Downloading video via yt-dlp...");
+            updateJob(job, JobStatus.DOWNLOADING, 5, "Pulling video stream...");
             boolean willSplit = job.getSplitSeconds() > 0 || job.getTrimStartSeconds() != null
                     || job.getTrimEndSeconds() != null || job.isMuteAudio();
 
@@ -192,6 +180,18 @@ public class JobOrchestratorService {
                     },
                     msg -> updateJob(job, JobStatus.DOWNLOADING, job.getProgressPercent(), msg)
             );
+
+            if (outcome.title() != null && !outcome.title().isBlank()) {
+                job.setTitle(outcome.title());
+            } else if ("Pulling from Blackhole...".equals(job.getTitle())) {
+                job.setTitle("Downloaded Video");
+            }
+            if (outcome.uploader() != null && !outcome.uploader().isBlank()) {
+                job.setUploader(outcome.uploader());
+            }
+            if (outcome.extractor() != null && !outcome.extractor().isBlank()) {
+                job.setExtractor(outcome.extractor());
+            }
 
             Path thumbTarget = jobStorageService.getThumbnailPath(job.getJobId());
             if (outcome.thumbnailFile() != null && Files.isRegularFile(outcome.thumbnailFile())) {
