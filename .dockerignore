@@ -1,0 +1,10 @@
+.git
+.expo
+frontend
+tools
+storage
+backend/storage
+backend/target
+*.log
+.DS_Store
+Thumbs.db
