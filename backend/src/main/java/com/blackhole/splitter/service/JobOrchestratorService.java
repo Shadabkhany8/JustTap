@@ -45,7 +45,7 @@ public class JobOrchestratorService {
         if (jobStorageService.countActiveJobs() > 0) {
             throw new IllegalStateException("Only one video can download at a time. Please wait for the current download to finish.");
         }
-        String cleanUrl = ytDlpService.extractCleanHttpUrl(request.url());
+        String cleanUrl = ytDlpService.extractCleanYouTubeUrl(request.url());
 
         SplitPreset preset = request.preset() != null ? request.preset() : SplitPreset.WHATSAPP_30S;
         int splitSeconds = preset.resolveSegmentSeconds(request.customSplitSeconds());

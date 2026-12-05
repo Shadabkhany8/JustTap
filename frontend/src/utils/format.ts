@@ -42,13 +42,25 @@ export function extractVideoUrl(raw: string): string | null {
   }
 }
 
-export function isValidVideoUrl(raw: string): boolean {
-  return extractVideoUrl(raw) !== null;
+export function isYouTubeUrl(raw: string): boolean {
+  const url = extractVideoUrl(raw);
+  if (!url) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtu.be' ||
+      host === 'youtube-nocookie.com' ||
+      host.endsWith('.youtube-nocookie.com')
+    );
+  } catch {
+    return false;
+  }
 }
 
-export function isYouTubeUrl(raw: string): boolean {
-  const lower = (raw || '').toLowerCase();
-  return lower.includes('youtube.com') || lower.includes('youtu.be');
+export function isValidVideoUrl(raw: string): boolean {
+  return isYouTubeUrl(raw);
 }
 
 export function getPlatformMeta(source: string | null | undefined): {
@@ -59,23 +71,8 @@ export function getPlatformMeta(source: string | null | undefined): {
   if (lower.includes('youtube') || lower.includes('youtu.be')) {
     return { label: 'YouTube', color: '#EF4444' };
   }
-  if (lower.includes('instagram')) {
-    return { label: 'Instagram', color: '#EC4899' };
-  }
-  if (lower.includes('snapchat')) {
-    return { label: 'Snapchat', color: '#FACC15' };
-  }
-  if (lower.includes('tiktok')) {
-    return { label: 'TikTok', color: '#06B6D4' };
-  }
-  if (lower.includes('twitter') || lower.includes('x.com')) {
-    return { label: 'X / Twitter', color: '#38BDF8' };
-  }
-  if (lower.includes('facebook') || lower.includes('fb.watch')) {
-    return { label: 'Facebook', color: '#3B82F6' };
-  }
   if (lower.includes('device')) {
     return { label: 'Device', color: '#10B981' };
   }
-  return { label: source || 'Web', color: '#A855F7' };
+  return { label: 'YouTube', color: '#EF4444' };
 }

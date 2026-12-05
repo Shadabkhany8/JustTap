@@ -97,48 +97,14 @@ class YtDlpServiceTest {
     }
 
     @Test
-    void extractsCleanUrlFromShareText() {
-        String extracted = service.extractCleanHttpUrl("Watch this on Snapchat! https://snapchat.com/t/AbCdEf123");
-        assertEquals("https://snapchat.com/t/AbCdEf123", extracted);
-    }
-
-    @Test
-    void parsesInstagramGraphQlAndSnapchatNextDataPayloads() {
-        String igGraphQl = """
-                {
-                  "data": {
-                    "xdt_shortcode_media": {
-                      "is_video": true,
-                      "video_url": "https://scontent.cdninstagram.com/v/reel.mp4",
-                      "display_url": "https://scontent.cdninstagram.com/v/thumb.jpg",
-                      "owner": {"username": "creator_one"},
-                      "edge_media_to_caption": {"edges": [{"node": {"text": "Cool Reel"}}]}
-                    }
-                  }
-                }
-                """;
-        YtDlpService.ResolvedFallbackMedia ig = service.parseInstagramGraphQlJson(igGraphQl);
-        assertNotNull(ig);
-        assertEquals("https://scontent.cdninstagram.com/v/reel.mp4", ig.videoUrl());
-        assertEquals("creator_one", ig.uploader());
-        assertEquals("Cool Reel", ig.title());
-
-        String snapHtml = """
-                <html><head>
-                  <meta property="og:title" content="Snap Highlight" />
-                  <meta property="og:image" content="https://cf-st.sc-cdn.net/d/thumb.jpg" />
-                </head><body>
-                  <script id="__NEXT_DATA__" type="application/json">
-                    {"props":{"pageProps":{"story":{"snapList":[{"snapUrls":{"mediaUrl":"https://cf-st.sc-cdn.net/d/video.mp4"}}]}}}}
-                  </script>
-                </body></html>
-                """;
-        YtDlpService.ResolvedFallbackMedia snap = service.parseSnapchatHtml(snapHtml);
-        assertNotNull(snap);
-        assertEquals("https://cf-st.sc-cdn.net/d/video.mp4", snap.videoUrl());
-        assertEquals("Snap Highlight", snap.title());
-
-        assertTrue(service.isYouTubeUrl("https://youtube.com/shorts/abc"));
+    void extractsCleanYouTubeUrlAndRejectsOtherPlatforms() {
+        String extracted = service.extractCleanYouTubeUrl("Watch this! https://youtube.com/shorts/Ryrif_Fsmdg?si=test");
+        assertEquals("https://youtube.com/shorts/Ryrif_Fsmdg?si=test", extracted);
+        assertTrue(service.isYouTubeUrl("https://youtu.be/abc123"));
         assertFalse(service.isYouTubeUrl("https://www.instagram.com/reel/abc"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.extractCleanYouTubeUrl("https://www.instagram.com/reel/abc"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.extractCleanYouTubeUrl("https://snapchat.com/t/abc"));
     }
 }

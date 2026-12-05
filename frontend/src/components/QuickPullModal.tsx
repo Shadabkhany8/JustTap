@@ -20,6 +20,7 @@ import {
   formatBytes,
   formatDuration,
   getPlatformMeta,
+  isYouTubeUrl,
 } from '../utils/format';
 
 interface QuickPullModalProps {
@@ -68,8 +69,8 @@ export const QuickPullModal: React.FC<QuickPullModalProps> = ({
 
   const handleInspect = async () => {
     const clean = extractVideoUrl(urlInput);
-    if (!clean) {
-      setErrorMsg('Enter a valid YouTube, Instagram, or Snapchat URL.');
+    if (!clean || !isYouTubeUrl(clean)) {
+      setErrorMsg('Enter a valid YouTube video URL.');
       return;
     }
     setUrlInput(clean);
@@ -90,8 +91,8 @@ export const QuickPullModal: React.FC<QuickPullModalProps> = ({
 
   const handleDownload = async () => {
     const clean = extractVideoUrl(urlInput);
-    if (!clean) {
-      setErrorMsg('Enter a valid YouTube, Instagram, or Snapchat URL.');
+    if (!clean || !isYouTubeUrl(clean)) {
+      setErrorMsg('Enter a valid YouTube video URL.');
       return;
     }
     setErrorMsg(null);
@@ -133,7 +134,7 @@ export const QuickPullModal: React.FC<QuickPullModalProps> = ({
               <Ionicons name="logo-youtube" size={17} color={Colors.gold} />
               <TextInput
                 style={styles.input}
-                placeholder="Paste YouTube, Instagram, or Snapchat link..."
+                placeholder="Paste YouTube video link..."
                 placeholderTextColor={Colors.textMuted}
                 value={urlInput}
                 onChangeText={(txt) => {

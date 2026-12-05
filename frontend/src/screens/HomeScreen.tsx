@@ -76,13 +76,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     if (hasActiveDownload || isJobBusy) {
       return;
     }
-    const cleanUrl = extractVideoUrl(url) || url.trim();
-    if (!isYouTubeUrl(cleanUrl)) {
-      try {
-        await startUrlDownload(cleanUrl, 'BEST');
-      } catch (err: any) {
-        setErrorMsg(err?.message || 'Failed to start download.');
-      }
+    const cleanUrl = extractVideoUrl(url);
+    if (!cleanUrl || !isYouTubeUrl(cleanUrl)) {
+      setErrorMsg('Only YouTube video links are supported.');
       return;
     }
     setPendingUrl(cleanUrl);
@@ -122,7 +118,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     try {
       const clip = await Clipboard.getStringAsync();
       const extracted = extractVideoUrl(clip || '');
-      if (extracted) {
+      if (extracted && isYouTubeUrl(extracted)) {
         await openQualityFlowForUrl(extracted);
         return;
       }

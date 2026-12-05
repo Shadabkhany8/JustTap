@@ -8,18 +8,11 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -33,39 +26,12 @@ import java.util.regex.Pattern;
 public class YtDlpService {
 
     private static final Pattern PROGRESS_PATTERN = Pattern.compile("\\[download\\]\\s+(\\d+(?:\\.\\d+)?)%");
-    private static final Pattern INSTAGRAM_SHORTCODE_PATTERN =
-            Pattern.compile("https?://(?:www\\.)?instagram\\.com/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)", Pattern.CASE_INSENSITIVE);
-    private static final Pattern NEXT_DATA_PATTERN =
-            Pattern.compile("<script[^>]*id=[\"']__NEXT_DATA__[\"'][^>]*>(.*?)</script>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-    private static final Pattern OG_VIDEO_PATTERN =
-            Pattern.compile("<meta[^>]+(?:property|name)=[\"']og:video(?::url|:secure_url)?[\"'][^>]+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
-    private static final Pattern OG_IMAGE_PATTERN =
-            Pattern.compile("<meta[^>]+(?:property|name)=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
-    private static final Pattern OG_TITLE_PATTERN =
-            Pattern.compile("<meta[^>]+(?:property|name)=[\"']og:title[\"'][^>]+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
-    private static final Pattern IG_VIDEO_URL_JSON_PATTERN =
-            Pattern.compile("\"video_url\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"");
-    private static final Pattern IG_VIDEO_TAG_PATTERN =
-            Pattern.compile("<video[^>]+src=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
-    private static final Pattern SC_CDN_MP4_PATTERN =
-            Pattern.compile("https?://[^\"'\\s<>]*sc-cdn\\.net/[^\"'\\s<>]*\\.mp4[^\"'\\s<>]*", Pattern.CASE_INSENSITIVE);
     private static final Pattern URL_IN_TEXT_PATTERN =
             Pattern.compile("(https?://[^\\s\"'<>]+)", Pattern.CASE_INSENSITIVE);
-
-    private static final String CHROME_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-    private static final String MOBILE_SAFARI_UA =
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-    private static final List<String> IG_DOC_IDS = List.of(
-            "24368985919464652",
-            "10015901848480474",
-            "8845758582119845"
-    );
 
     private final ToolLocatorService toolLocator;
     private final RuntimeSettingsService runtimeSettings;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
 
     public YtDlpService(
             ToolLocatorService toolLocator,
@@ -75,10 +41,6 @@ public class YtDlpService {
         this.toolLocator = toolLocator;
         this.runtimeSettings = runtimeSettings;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.ALWAYS)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
     }
 
     public record DownloadOutcome(
@@ -93,13 +55,12 @@ public class YtDlpService {
     public record DownloadProgress(int percent, long downloadedBytes, long totalBytes) {
     }
 
-    public record ResolvedFallbackMedia(
-            String videoUrl,
-            String thumbnailUrl,
-            String title,
-            String uploader,
-            String extractor
-    ) {
+    public String extractCleanYouTubeUrl(String rawInput) {
+        String candidate = extractCleanHttpUrl(rawInput);
+        if (!isYouTubeUrl(candidate)) {
+            throw new IllegalArgumentException("Only YouTube video URLs are supported.");
+        }
+        return candidate;
     }
 
     public String extractCleanHttpUrl(String rawInput) {
@@ -135,7 +96,7 @@ public class YtDlpService {
     }
 
     public VideoInspectResponse inspect(String rawUrl) {
-        String url = resolveShortlinkIfNeeded(extractCleanHttpUrl(rawUrl));
+        String url = extractCleanYouTubeUrl(rawUrl);
         ToolLocatorService.ToolResolution ytdlp = requireYtDlp();
 
         List<String> cmd = buildInspectCommand(ytdlp.command(), url, null);
@@ -147,7 +108,7 @@ public class YtDlpService {
             }
         }
 
-        if (isYouTubeUrl(url) && isYouTubeBotBlock(result.output())) {
+        if (isYouTubeBotBlock(result.output())) {
             List<String> fallbackCmd = buildInspectCommand(ytdlp.command(), url, "tv,android_vr,mweb");
             ProcessResult fallbackResult = runAndCapture(fallbackCmd, 60);
             if (fallbackResult.exitCode() == 0) {
@@ -159,37 +120,17 @@ public class YtDlpService {
             result = fallbackResult;
         }
 
-        // Social platform fallback inspection when yt-dlp fails on cloud IP / shortlinks
-        ResolvedFallbackMedia fallback = trySocialFallback(url);
-        if (fallback != null && fallback.videoUrl() != null) {
-            return new VideoInspectResponse(
-                    url,
-                    nonBlank(fallback.title(), "Video"),
-                    nonBlank(fallback.uploader(), fallback.extractor()),
-                    fallback.extractor(),
-                    0.0,
-                    fallback.thumbnailUrl() != null ? fallback.thumbnailUrl() : "",
-                    null,
-                    buildQualityOptions(null)
-            );
-        }
-
-        throw new IllegalStateException("Failed to inspect URL: " + summarizeError(result.output(), url));
+        throw new IllegalStateException("Failed to inspect URL: " + summarizeError(result.output()));
     }
 
     private List<String> buildInspectCommand(String ytdlpCommand, String url, String ytPlayerClients) {
         List<String> cmd = new ArrayList<>();
         cmd.add(ytdlpCommand);
         cmd.addAll(runtimeSettings.getYtDlpAuthArgs());
-        if (!isYouTubeUrl(url)) {
-            cmd.add("--user-agent");
-            cmd.add(CHROME_UA);
-        } else {
-            appendLinuxNodeRuntimeIfNeeded(cmd);
-            if (ytPlayerClients != null && !ytPlayerClients.isBlank()) {
-                cmd.add("--extractor-args");
-                cmd.add("youtube:player_client=" + ytPlayerClients);
-            }
+        appendLinuxNodeRuntimeIfNeeded(cmd);
+        if (ytPlayerClients != null && !ytPlayerClients.isBlank()) {
+            cmd.add("--extractor-args");
+            cmd.add("youtube:player_client=" + ytPlayerClients);
         }
         cmd.add("--dump-single-json");
         cmd.add("--no-playlist");
@@ -222,7 +163,7 @@ public class YtDlpService {
             Consumer<DownloadProgress> progressCallback,
             Consumer<String> stageCallback
     ) throws IOException {
-        String url = resolveShortlinkIfNeeded(extractCleanHttpUrl(rawUrl));
+        String url = extractCleanYouTubeUrl(rawUrl);
         ToolLocatorService.ToolResolution ytdlp = requireYtDlp();
         Files.createDirectories(outputDir);
 
@@ -235,7 +176,7 @@ public class YtDlpService {
             return attempt.outcome();
         }
 
-        if (isYouTubeUrl(url) && isYouTubeBotBlock(attempt.logs())) {
+        if (isYouTubeBotBlock(attempt.logs())) {
             stageCallback.accept("Retrying with alternate YouTube player client...");
             List<String> retryCmd = buildDownloadCommand(
                     ytdlp.command(), url, normalizedQuality, audioOnly, outputDir, "tv,android_vr,mweb"
@@ -247,31 +188,7 @@ public class YtDlpService {
             attempt = retry;
         }
 
-        // Social platform direct CDN fallback when yt-dlp is blocked on cloud IPs / shortlinks
-        if (!audioOnly) {
-            ResolvedFallbackMedia fallback = trySocialFallback(url);
-            if (fallback != null && fallback.videoUrl() != null) {
-                stageCallback.accept("Downloading via direct " + fallback.extractor() + " stream...");
-                Path mediaFile = downloadDirectFile(fallback.videoUrl(), outputDir.resolve("source.mp4"), progressCallback);
-                Path thumbFile = null;
-                if (fallback.thumbnailUrl() != null && !fallback.thumbnailUrl().isBlank()) {
-                    try {
-                        thumbFile = downloadDirectFile(fallback.thumbnailUrl(), outputDir.resolve("thumbnail.jpg"), p -> {});
-                    } catch (Exception ignored) {
-                        // Thumbnail is optional
-                    }
-                }
-                return new DownloadOutcome(
-                        mediaFile,
-                        thumbFile,
-                        nonBlank(fallback.title(), fallback.extractor() + " Video"),
-                        nonBlank(fallback.uploader(), fallback.extractor()),
-                        fallback.extractor()
-                );
-            }
-        }
-
-        throw new IllegalStateException("Download failed: " + summarizeError(attempt.logs(), url));
+        throw new IllegalStateException("Download failed: " + summarizeError(attempt.logs()));
     }
 
     private record AttemptResult(DownloadOutcome outcome, String logs) {
@@ -288,15 +205,10 @@ public class YtDlpService {
         List<String> cmd = new ArrayList<>();
         cmd.add(ytdlpCommand);
         cmd.addAll(runtimeSettings.getYtDlpAuthArgs());
-        if (!isYouTubeUrl(url)) {
-            cmd.add("--user-agent");
-            cmd.add(CHROME_UA);
-        } else {
-            appendLinuxNodeRuntimeIfNeeded(cmd);
-            if (ytPlayerClients != null && !ytPlayerClients.isBlank()) {
-                cmd.add("--extractor-args");
-                cmd.add("youtube:player_client=" + ytPlayerClients);
-            }
+        appendLinuxNodeRuntimeIfNeeded(cmd);
+        if (ytPlayerClients != null && !ytPlayerClients.isBlank()) {
+            cmd.add("--extractor-args");
+            cmd.add("youtube:player_client=" + ytPlayerClients);
         }
         cmd.add("--newline");
         cmd.add("--progress");
@@ -321,16 +233,11 @@ public class YtDlpService {
             cmd.add("mp3");
             cmd.add("--audio-quality");
             cmd.add("0");
-        } else if (isYouTubeUrl(url)) {
+        } else {
             cmd.add("-S");
             cmd.add(resolveFormatSort(normalizedQuality));
             cmd.add("-f");
             cmd.add("bv*+ba/b");
-            cmd.add("--merge-output-format");
-            cmd.add("mp4");
-        } else {
-            cmd.add("-f");
-            cmd.add("bv*+ba/b/best");
             cmd.add("--merge-output-format");
             cmd.add("mp4");
         }
@@ -587,26 +494,12 @@ public class YtDlpService {
         return null;
     }
 
-    private String summarizeError(String output, String url) {
+    private String summarizeError(String output) {
         if (output == null || output.isBlank()) {
             return "Unknown error";
         }
-        String lowerOut = output.toLowerCase(Locale.ROOT);
-        String lowerUrl = url != null ? url.toLowerCase(Locale.ROOT) : "";
-        boolean isInsta = lowerUrl.contains("instagram.com") || lowerOut.contains("[instagram]");
-        boolean isSnap = lowerUrl.contains("snapchat.com") || lowerOut.contains("[snapchat");
-
-        if (isInsta && (lowerOut.contains("login required")
-                || lowerOut.contains("empty media response")
-                || lowerOut.contains("rate-limit")
-                || lowerOut.contains("--cookies"))) {
-            return "Instagram blocked anonymous download from this server IP. Open Settings (gear icon) and paste Instagram cookies.txt, or verify the Reel is public.";
-        }
-        if (isSnap && (lowerOut.contains("unsupported url") || lowerOut.contains("404") || lowerOut.contains("unable to extract"))) {
-            return "Snapchat video could not be extracted. Private stories/expired snaps cannot be downloaded; Spotlight & public stories are supported.";
-        }
         if (output.contains("Sign in to confirm") || output.contains("--cookies-from-browser")) {
-            return "Authentication required from this server IP. Open Settings (gear icon) and paste cookies.txt.";
+            return "YouTube requires sign-in authentication from this server IP. Open Settings (gear icon) and paste YouTube cookies.txt.";
         }
         String[] lines = output.trim().split("\\R");
         for (int i = lines.length - 1; i >= 0; i--) {
@@ -652,365 +545,19 @@ public class YtDlpService {
     }
 
     boolean isYouTubeUrl(String url) {
-        if (url == null) return false;
-        String lower = url.toLowerCase(Locale.ROOT);
-        return lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("music.youtube.com");
-    }
-
-    String resolveShortlinkIfNeeded(String url) {
-        if (url == null) return null;
-        String lower = url.toLowerCase(Locale.ROOT);
-        boolean needsRedirect = lower.contains("t.snapchat.com")
-                || lower.contains("snapchat.com/t/")
-                || lower.contains("instagram.com/share/")
-                || lower.contains("instagr.am/")
-                || lower.contains("vm.tiktok.com")
-                || lower.contains("vt.tiktok.com");
-        if (!needsRedirect) {
-            return url;
-        }
+        if (url == null || url.isBlank()) return false;
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                    .header("User-Agent", MOBILE_SAFARI_UA)
-                    .header("Accept-Language", "en-US,en;q=0.9")
-                    .timeout(Duration.ofSeconds(12))
-                    .GET()
-                    .build();
-            HttpResponse<Void> resp = httpClient.send(req, HttpResponse.BodyHandlers.discarding());
-            String finalUrl = resp.uri().toString();
-            return (finalUrl != null && !finalUrl.isBlank()) ? finalUrl : url;
+            String host = URI.create(url.trim()).getHost();
+            if (host == null) return false;
+            String lower = host.toLowerCase(Locale.ROOT);
+            return lower.equals("youtube.com")
+                    || lower.endsWith(".youtube.com")
+                    || lower.equals("youtu.be")
+                    || lower.equals("youtube-nocookie.com")
+                    || lower.endsWith(".youtube-nocookie.com");
         } catch (Exception ignored) {
-            return url;
-        }
-    }
-
-    ResolvedFallbackMedia trySocialFallback(String url) {
-        if (url == null) return null;
-        String lower = url.toLowerCase(Locale.ROOT);
-        if (lower.contains("instagram.com") || lower.contains("instagr.am")) {
-            return resolveInstagramFallback(url);
-        }
-        if (lower.contains("snapchat.com")) {
-            return resolveSnapchatFallback(url);
-        }
-        return null;
-    }
-
-    ResolvedFallbackMedia resolveInstagramFallback(String url) {
-        Matcher m = INSTAGRAM_SHORTCODE_PATTERN.matcher(url);
-        if (!m.find()) {
-            return null;
-        }
-        String shortcode = m.group(1);
-
-        // 1. Try Instagram GraphQL query endpoints
-        for (String docId : IG_DOC_IDS) {
-            try {
-                String vars = "{\"shortcode\":\"" + shortcode + "\"}";
-                String body = "av=0&__d=www&__user=0&__a=1&variables="
-                        + URLEncoder.encode(vars, StandardCharsets.UTF_8)
-                        + "&doc_id=" + docId;
-                HttpRequest req = HttpRequest.newBuilder(URI.create("https://www.instagram.com/graphql/query"))
-                        .header("Accept", "*/*")
-                        .header("Content-Type", "application/x-www-form-urlencoded")
-                        .header("User-Agent", CHROME_UA)
-                        .header("X-IG-App-ID", "936619743392459")
-                        .header("Referer", "https://www.instagram.com/reel/" + shortcode + "/")
-                        .header("Sec-Fetch-Site", "same-origin")
-                        .timeout(Duration.ofSeconds(15))
-                        .POST(HttpRequest.BodyPublishers.ofString(body))
-                        .build();
-                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-                if (resp.statusCode() == 200 && resp.body() != null && resp.body().trim().startsWith("{")) {
-                    ResolvedFallbackMedia parsed = parseInstagramGraphQlJson(resp.body());
-                    if (parsed != null && parsed.videoUrl() != null) {
-                        return parsed;
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        // 2. Try Instagram embed pages & mobile web page HTML
-        List<String> candidatePages = List.of(
-                "https://www.instagram.com/reel/" + shortcode + "/embed/captioned/",
-                "https://www.instagram.com/p/" + shortcode + "/embed/captioned/",
-                "https://www.instagram.com/reel/" + shortcode + "/"
-        );
-        for (String pageUrl : candidatePages) {
-            for (String ua : List.of(MOBILE_SAFARI_UA, CHROME_UA)) {
-                try {
-                    String html = fetchHtml(pageUrl, ua);
-                    if (html == null || html.isBlank()) continue;
-                    ResolvedFallbackMedia parsed = parseInstagramHtml(html);
-                    if (parsed != null && parsed.videoUrl() != null) {
-                        return parsed;
-                    }
-                } catch (Exception ignored) {
-                }
-            }
-        }
-        return null;
-    }
-
-    ResolvedFallbackMedia parseInstagramGraphQlJson(String json) {
-        try {
-            JsonNode root = objectMapper.readTree(json);
-            JsonNode data = root.path("data");
-            JsonNode media = !data.path("xdt_shortcode_media").isMissingNode()
-                    ? data.path("xdt_shortcode_media")
-                    : data.path("shortcode_media");
-            if (media.isMissingNode() || media.isNull()) {
-                return null;
-            }
-            String videoUrl = nonBlank(media.path("video_url").asString(""), null);
-            if (videoUrl == null && media.path("video_versions").isArray() && !media.path("video_versions").isEmpty()) {
-                videoUrl = nonBlank(media.path("video_versions").get(0).path("url").asString(""), null);
-            }
-            if (videoUrl == null && media.path("edge_sidecar_to_children").path("edges").isArray()) {
-                for (JsonNode edge : media.path("edge_sidecar_to_children").path("edges")) {
-                    String childVideo = nonBlank(edge.path("node").path("video_url").asString(""), null);
-                    if (childVideo != null) {
-                        videoUrl = childVideo;
-                        break;
-                    }
-                }
-            }
-            if (videoUrl == null) {
-                return null;
-            }
-            String thumb = nonBlank(media.path("display_url").asString(media.path("thumbnail_src").asString("")), null);
-            String owner = nonBlank(media.path("owner").path("username").asString(""), "Instagram");
-            String caption = "";
-            JsonNode edges = media.path("edge_media_to_caption").path("edges");
-            if (edges.isArray() && !edges.isEmpty()) {
-                caption = edges.get(0).path("node").path("text").asString("");
-            }
-            String title = nonBlank(caption, "Instagram Reel by @" + owner);
-            if (title.length() > 90) {
-                title = title.substring(0, 90).trim() + "...";
-            }
-            return new ResolvedFallbackMedia(videoUrl, thumb, title, owner, "Instagram");
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    ResolvedFallbackMedia parseInstagramHtml(String html) {
-        String videoUrl = null;
-        Matcher mJson = IG_VIDEO_URL_JSON_PATTERN.matcher(html);
-        if (mJson.find()) {
-            videoUrl = unescapeEmbeddedUrl(mJson.group(1));
-        }
-        if (videoUrl == null) {
-            Matcher mOg = OG_VIDEO_PATTERN.matcher(html);
-            if (mOg.find()) {
-                videoUrl = unescapeEmbeddedUrl(mOg.group(1));
-            }
-        }
-        if (videoUrl == null) {
-            Matcher mTag = IG_VIDEO_TAG_PATTERN.matcher(html);
-            if (mTag.find()) {
-                videoUrl = unescapeEmbeddedUrl(mTag.group(1));
-            }
-        }
-        if (videoUrl == null || !videoUrl.startsWith("http")) {
-            return null;
-        }
-        String thumb = extractMetaMatch(OG_IMAGE_PATTERN, html);
-        String title = nonBlank(extractMetaMatch(OG_TITLE_PATTERN, html), "Instagram Video");
-        return new ResolvedFallbackMedia(videoUrl, thumb, title, "Instagram", "Instagram");
-    }
-
-    ResolvedFallbackMedia resolveSnapchatFallback(String url) {
-        for (String ua : List.of(MOBILE_SAFARI_UA, CHROME_UA)) {
-            try {
-                String html = fetchHtml(url, ua);
-                if (html == null || html.isBlank()) continue;
-                ResolvedFallbackMedia parsed = parseSnapchatHtml(html);
-                if (parsed != null && parsed.videoUrl() != null) {
-                    return parsed;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return null;
-    }
-
-    ResolvedFallbackMedia parseSnapchatHtml(String html) {
-        String videoUrl = null;
-        String thumbUrl = extractMetaMatch(OG_IMAGE_PATTERN, html);
-        String title = extractMetaMatch(OG_TITLE_PATTERN, html);
-
-        Matcher nextMatcher = NEXT_DATA_PATTERN.matcher(html);
-        if (nextMatcher.find()) {
-            try {
-                JsonNode root = objectMapper.readTree(nextMatcher.group(1));
-                videoUrl = findFirstPlayableUrlInJson(root);
-                if (thumbUrl == null) {
-                    thumbUrl = findFirstStringByKeys(root, List.of("thumbnailUrl", "previewUrl", "posterUrl"));
-                }
-                if (title == null || title.isBlank()) {
-                    title = findFirstStringByKeys(root, List.of("title", "description", "displayName"));
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        if (videoUrl == null) {
-            videoUrl = extractMetaMatch(OG_VIDEO_PATTERN, html);
-        }
-        if (videoUrl == null) {
-            Matcher cdnMatcher = SC_CDN_MP4_PATTERN.matcher(html);
-            if (cdnMatcher.find()) {
-                videoUrl = unescapeEmbeddedUrl(cdnMatcher.group());
-            }
-        }
-        if (videoUrl == null || !videoUrl.startsWith("http")) {
-            return null;
-        }
-        return new ResolvedFallbackMedia(
-                videoUrl,
-                thumbUrl,
-                nonBlank(title, "Snapchat Video"),
-                "Snapchat",
-                "Snapchat"
-        );
-    }
-
-    private String findFirstPlayableUrlInJson(JsonNode node) {
-        if (node == null || node.isNull()) return null;
-        if (node.isObject()) {
-            for (String preferredKey : List.of("mediaUrl", "videoUrl", "videoDownloadUrl", "mp4Url", "contentUrl")) {
-                JsonNode val = node.get(preferredKey);
-                if (val != null && val.isString()) {
-                    String candidate = unescapeEmbeddedUrl(val.asString(""));
-                    if (looksLikeVideoStreamUrl(candidate)) {
-                        return candidate;
-                    }
-                }
-            }
-            var it = node.properties().iterator();
-            while (it.hasNext()) {
-                var entry = it.next();
-                String nested = findFirstPlayableUrlInJson(entry.getValue());
-                if (nested != null) return nested;
-            }
-        } else if (node.isArray()) {
-            for (JsonNode item : node) {
-                String nested = findFirstPlayableUrlInJson(item);
-                if (nested != null) return nested;
-            }
-        } else if (node.isString()) {
-            String candidate = unescapeEmbeddedUrl(node.asString(""));
-            if (looksLikeVideoStreamUrl(candidate)) {
-                return candidate;
-            }
-        }
-        return null;
-    }
-
-    private boolean looksLikeVideoStreamUrl(String url) {
-        if (url == null || !url.startsWith("http")) return false;
-        String lower = url.toLowerCase(Locale.ROOT);
-        if (lower.contains(".jpg") || lower.contains(".jpeg") || lower.contains(".png") || lower.contains(".webp")) {
             return false;
         }
-        return lower.contains(".mp4") || lower.contains("sc-cdn.net");
-    }
-
-    private String findFirstStringByKeys(JsonNode node, List<String> keys) {
-        if (node == null || node.isNull()) return null;
-        if (node.isObject()) {
-            for (String key : keys) {
-                JsonNode v = node.get(key);
-                if (v != null && v.isString() && !v.asString("").isBlank()) {
-                    return v.asString("").trim();
-                }
-            }
-            var it = node.properties().iterator();
-            while (it.hasNext()) {
-                String res = findFirstStringByKeys(it.next().getValue(), keys);
-                if (res != null) return res;
-            }
-        } else if (node.isArray()) {
-            for (JsonNode item : node) {
-                String res = findFirstStringByKeys(item, keys);
-                if (res != null) return res;
-            }
-        }
-        return null;
-    }
-
-    private String fetchHtml(String targetUrl, String userAgent) throws IOException, InterruptedException {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(targetUrl))
-                .header("User-Agent", userAgent)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "en-US,en;q=0.9")
-                .timeout(Duration.ofSeconds(15))
-                .GET()
-                .build();
-        HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        return resp.statusCode() >= 200 && resp.statusCode() < 400 ? resp.body() : null;
-    }
-
-    private Path downloadDirectFile(
-            String fileUrl,
-            Path targetPath,
-            Consumer<DownloadProgress> progressCallback
-    ) throws IOException {
-        try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(fileUrl))
-                    .header("User-Agent", CHROME_UA)
-                    .timeout(Duration.ofMinutes(5))
-                    .GET()
-                    .build();
-            HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-                throw new IOException("Direct media download returned HTTP " + resp.statusCode());
-            }
-            long totalBytes = resp.headers().firstValueAsLong("content-length").orElse(0L);
-            long downloaded = 0L;
-            long lastEmit = 0L;
-            byte[] buf = new byte[32768];
-            try (InputStream in = resp.body(); OutputStream out = Files.newOutputStream(targetPath)) {
-                int read;
-                while ((read = in.read(buf)) != -1) {
-                    out.write(buf, 0, read);
-                    downloaded += read;
-                    long now = System.currentTimeMillis();
-                    if (now - lastEmit >= 350) {
-                        lastEmit = now;
-                        int pct = totalBytes > 0
-                                ? Math.max(0, Math.min(99, (int) Math.round((downloaded * 100.0) / totalBytes)))
-                                : 50;
-                        progressCallback.accept(new DownloadProgress(pct, downloaded, totalBytes));
-                    }
-                }
-            }
-            progressCallback.accept(new DownloadProgress(100, downloaded, totalBytes > 0 ? totalBytes : downloaded));
-            return targetPath;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Download interrupted", e);
-        }
-    }
-
-    private String extractMetaMatch(Pattern pattern, String html) {
-        Matcher m = pattern.matcher(html);
-        if (m.find()) {
-            return unescapeEmbeddedUrl(m.group(1));
-        }
-        return null;
-    }
-
-    private String unescapeEmbeddedUrl(String raw) {
-        if (raw == null) return null;
-        return raw
-                .replace("\\u0026", "&")
-                .replace("\\/", "/")
-                .replace("&amp;", "&")
-                .trim();
     }
 
     private void appendTail(StringBuilder sb, String line) {
