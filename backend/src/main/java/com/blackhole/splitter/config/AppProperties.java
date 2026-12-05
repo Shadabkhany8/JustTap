@@ -11,6 +11,8 @@ public class AppProperties {
     private String ytdlpPath = "";
     private String ytdlpCookiesFromBrowser = "";
     private String ytdlpCookiesFile = "";
+    private String ytdlpCookiesTxt = "";
+    private String ytdlpProxy = "";
     private String ffmpegPath = "";
     private String ffprobePath = "";
 
@@ -60,6 +62,22 @@ public class AppProperties {
 
     public void setYtdlpCookiesFile(String ytdlpCookiesFile) {
         this.ytdlpCookiesFile = ytdlpCookiesFile;
+    }
+
+    public String getYtdlpCookiesTxt() {
+        return ytdlpCookiesTxt;
+    }
+
+    public void setYtdlpCookiesTxt(String ytdlpCookiesTxt) {
+        this.ytdlpCookiesTxt = ytdlpCookiesTxt;
+    }
+
+    public String getYtdlpProxy() {
+        return ytdlpProxy;
+    }
+
+    public void setYtdlpProxy(String ytdlpProxy) {
+        this.ytdlpProxy = ytdlpProxy;
     }
 
     public String getFfmpegPath() {

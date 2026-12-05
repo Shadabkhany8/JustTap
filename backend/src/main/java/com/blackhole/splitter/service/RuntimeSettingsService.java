@@ -47,6 +47,11 @@ public class RuntimeSettingsService {
         this.configuredCookiesFile = properties.getYtdlpCookiesFile() != null
                 ? properties.getYtdlpCookiesFile().trim()
                 : "";
+        if (!Files.isRegularFile(managedCookiesFile)
+                && properties.getYtdlpCookiesTxt() != null
+                && !properties.getYtdlpCookiesTxt().isBlank()) {
+            Files.writeString(managedCookiesFile, properties.getYtdlpCookiesTxt().trim() + "\n", StandardCharsets.UTF_8);
+        }
 
         if (Files.isRegularFile(settingsFile)) {
             try {
@@ -106,14 +111,22 @@ public class RuntimeSettingsService {
     }
 
     public List<String> getYtDlpAuthArgs() {
+        java.util.ArrayList<String> args = new java.util.ArrayList<>();
+        if (properties.getYtdlpProxy() != null && !properties.getYtdlpProxy().isBlank()) {
+            args.add("--proxy");
+            args.add(properties.getYtdlpProxy().trim());
+        }
         Path cookiesFile = resolveCookiesFilePath();
         if (cookiesFile != null) {
-            return List.of("--cookies", cookiesFile.toString());
+            args.add("--cookies");
+            args.add(cookiesFile.toString());
+            return args;
         }
         if (cookiesFromBrowser != null && !cookiesFromBrowser.isBlank()) {
-            return List.of("--cookies-from-browser", cookiesFromBrowser);
+            args.add("--cookies-from-browser");
+            args.add(cookiesFromBrowser);
         }
-        return List.of();
+        return args;
     }
 
     private String normalizeBrowser(String raw) {
